@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Viagem ao vivo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1F2937;background:#E8EEF3}
+  #mapa{position:absolute;inset:0}
+  .topo{position:absolute;z-index:500;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));background:#fff;border-radius:14px;padding:10px 14px;box-shadow:0 2px 8px rgba(15,23,42,.15);font-weight:600;font-size:15px}
+  .folha{position:absolute;z-index:500;left:0;right:0;bottom:0;background:#fff;border-radius:22px 22px 0 0;box-shadow:0 -4px 16px rgba(15,23,42,.12);padding:12px 20px calc(20px + env(safe-area-inset-bottom));max-height:55%;overflow:auto}
+  .alca{width:40px;height:4px;border-radius:2px;background:#D1D5DB;margin:0 auto 10px}
+  .rot{font-size:13px;color:#6B7280}
+  .cid{font-size:21px;font-weight:800;margin:2px 0 12px}
+  .barra{height:10px;border-radius:5px;background:#FDE2E2;overflow:hidden}
+  .barra div{height:100%;background:#2E7D32;width:0}
+  .km{display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-top:6px}
+  .grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+  .grade div{background:#F3F6FA;border-radius:12px;padding:10px}
+  .grade span{display:block;font-size:11px;color:#6B7280}
+  .grade b{font-size:15px}
+  .notas{margin:12px 0 0;padding:0;list-style:none;font-size:14px;line-height:1.5}
+  .leg{display:flex;gap:14px;font-size:12px;color:#4B5563;margin-top:10px}
+  .leg i{display:inline-block;width:18px;vertical-align:middle;margin-right:6px}
+  .wa{display:flex;align-items:center;justify-content:center;height:48px;border-radius:14px;background:#1E8E4F;color:#fff;text-decoration:none;font-weight:700;margin-top:14px}
+  .hora{background:#fff;border:2px solid #2E7D32;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="mapa"></div>
+<div class="topo" id="topo">Viagem ao vivo</div>
+<div class="folha">
+  <div class="alca"></div>
+  <div class="rot" id="ult">Carregando…</div>
+  <div class="cid" id="cid"></div>
+  <div id="prog" hidden>
+    <div class="barra"><div id="bar"></div></div>
+    <div class="km"><span style="color:#2E7D32" id="kmp"></span><span style="color:#B71C1C" id="kmf"></span></div>
+  </div>
+  <div class="grade">
+    <div><span>Saída</span><b id="saida">–</b></div>
+    <div><span>Chegada prev.</span><b id="cheg">–</b></div>
+    <div><span>Clima agora</span><b id="clima">–</b></div>
+  </div>
+  <ul class="notas" id="notas"></ul>
+  <div class="leg"><span><i style="height:5px;background:#2E7D32;border-radius:3px"></i>Já percorrido</span><span><i style="border-top:4px dashed #C62828"></i>Falta percorrer</span></div>
+  <a class="wa" id="wa" hidden>Falar no WhatsApp</a>
+</div>
+<script>
+(function(){
+  var q = {};
+  location.hash.replace(/^#/, '').split('&').forEach(function(kv){
+    var i = kv.indexOf('='); if (i > 0) q[kv.slice(0,i)] = decodeURIComponent(kv.slice(i+1));
+  });
+  var t0 = parseInt(q.t || '0', 10);
+  var pts = (q.p || '').split(';').filter(Boolean).map(function(s){
+    var a = s.split(','); return {lat:+a[0], lon:+a[1], t:(t0 + (+a[2]))*60000, c:+a[3]};
+  });
+  var dest = q.dl ? q.dl.split(',').map(Number) : null;
+  function txt(id, v){ document.getElementById(id).textContent = v; }
+  function hhmm(ms){ var d = new Date(ms); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+  function climaTxt(c){
+    if (c === 0) return 'Céu limpo'; if (c <= 2) return 'Poucas nuvens'; if (c === 3) return 'Nublado';
+    if (c === 45 || c === 48) return 'Neblina'; if (c >= 51 && c <= 57) return 'Garoa';
+    if (c >= 61 && c <= 67) return 'Chuva'; if (c >= 80 && c <= 82) return 'Pancadas';
+    if (c >= 95) return 'Tempestade'; if (c >= 71) return 'Neve'; return '–';
+  }
+  function chuva(c){ return (c>=51&&c<=67)||(c>=80&&c<=82)||c>=95; }
+  function kmReta(a,b){ var R=6371,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r;
+    var x=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)*Math.sin(dn/2);
+    return 2*R*Math.asin(Math.sqrt(x)); }
+
+  var titulo = 'Viagem ao vivo';
+  if (q.o || q.d) titulo = (q.o || 'Saída') + ' → ' + (q.d || 'destino');
+  txt('topo', titulo);
+  if (q.w && /^\d{10,15}$/.test(q.w)) { var wa = document.getElementById('wa'); wa.href = 'https://wa.me/' + q.w; wa.hidden = false; }
+
+  var mapa = L.map('mapa', {zoomControl:false});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(mapa);
+  if (!pts.length) { txt('ult', 'Nenhuma posição neste link.'); mapa.setView([-15.8,-47.9], 4); return; }
+
+  var ult = pts[pts.length-1];
+  txt('ult', 'Última posição · ' + hhmm(ult.t));
+  txt('cid', q.c ? 'Perto de ' + q.c : ult.lat.toFixed(4) + ', ' + ult.lon.toFixed(4));
+  txt('saida', hhmm(pts[0].t));
+  txt('clima', climaTxt(ult.c));
+
+  var limites = L.latLngBounds(pts.map(function(p){ return [p.lat,p.lon]; }));
+  if (dest) limites.extend(dest);
+  mapa.fitBounds(limites, {paddingTopLeft:[30,80], paddingBottomRight:[30, Math.round(innerHeight*0.45)]});
+
+  function osrm(coords){
+    var u = 'https://router.project-osrm.org/route/v1/driving/' + coords.map(function(c){ return c[1]+','+c[0]; }).join(';') + '?overview=full&geometries=geojson';
+    return fetch(u).then(function(r){ return r.json(); }).then(function(j){ return j.routes[0]; });
+  }
+
+  // Trecho percorrido (verde) pela estrada, passando por cada ponto enviado
+  var verdeCoords = pts.map(function(p){ return [p.lat,p.lon]; });
+  var notas = [];
+  function desenharVerde(linha){ L.polyline(linha, {color:'#fff', weight:10, opacity:.9}).addTo(mapa); L.polyline(linha, {color:'#2E7D32', weight:6}).addTo(mapa); marcadores(); }
+  function marcadores(){
+    pts.forEach(function(p, i){
+      var atual = i === pts.length-1;
+      if (atual) {
+        L.circleMarker([p.lat,p.lon], {radius:18, stroke:false, fillColor:'#1565C0', fillOpacity:.18}).addTo(mapa);
+        L.circleMarker([p.lat,p.lon], {radius:9, color:'#fff', weight:3, fillColor:'#1565C0', fillOpacity:1}).addTo(mapa);
+      } else {
+        L.circleMarker([p.lat,p.lon], {radius:5, color:'#2E7D32', weight:3, fillColor:'#fff', fillOpacity:1}).addTo(mapa)
+          .bindTooltip(hhmm(p.t) + (chuva(p.c) ? ' · chuva' : ''), {permanent: pts.length <= 12, direction:'right', className:'hora'});
+      }
+    });
+    if (dest) L.circleMarker(dest, {radius:8, color:'#fff', weight:3, fillColor:'#C62828', fillOpacity:1}).addTo(mapa).bindTooltip(q.d || 'Destino');
+  }
+  var pPercorrido = pts.length > 1 ? osrm(verdeCoords.slice(0, 25)) : Promise.resolve(null);
+  pPercorrido.then(function(r){
+    desenharVerde(r && pts.length <= 25 ? r.geometry.coordinates.map(function(c){ return [c[1],c[0]]; }) : verdeCoords);
+    if (r && r.legs) r.legs.forEach(function(leg, i){
+      var h = (pts[i+1].t - pts[i].t)/3600000; if (h < 0.08) return;
+      var v = Math.round(leg.distance/1000/h);
+      if (v < 8) notas.push('Parado entre ' + hhmm(pts[i].t) + ' e ' + hhmm(pts[i+1].t));
+      else if (v < 35) notas.push('Trânsito lento entre ' + hhmm(pts[i].t) + ' e ' + hhmm(pts[i+1].t) + ' (média ' + v + ' km/h)');
+    });
+    return r ? r.distance/1000 : null;
+  }).catch(function(){ desenharVerde(verdeCoords); return null; }).then(function(kmPerc){
+    if (kmPerc == null) { kmPerc = 0; for (var i=1;i<pts.length;i++) kmPerc += kmReta(pts[i-1], pts[i])*1.2; }
+    var chuvas = pts.filter(function(p){ return chuva(p.c); });
+    if (chuvas.length) notas.unshift('Pegou chuva em ' + chuvas.length + ' dos ' + pts.length + ' envios (' + chuvas.map(function(p){ return hhmm(p.t); }).join(', ') + ')');
+    var ul = document.getElementById('notas');
+    notas.forEach(function(n){ var li = document.createElement('li'); li.textContent = n; ul.appendChild(li); });
+    if (!dest) return;
+    // Trecho que falta (vermelho tracejado)
+    osrm([[ult.lat,ult.lon], dest]).then(function(r){
+      L.polyline(r.geometry.coordinates.map(function(c){ return [c[1],c[0]]; }), {color:'#C62828', weight:5, dashArray:'10 8'}).addTo(mapa);
+      return {km:r.distance/1000, min:r.duration/60};
+    }).catch(function(){
+      L.polyline([[ult.lat,ult.lon], dest], {color:'#C62828', weight:5, dashArray:'10 8'}).addTo(mapa);
+      var k = kmReta(ult, {lat:dest[0], lon:dest[1]})*1.25; return {km:k, min:k/80*60};
+    }).then(function(f){
+      var total = kmPerc + f.km;
+      document.getElementById('prog').hidden = false;
+      document.getElementById('bar').style.width = Math.round(kmPerc/total*100) + '%';
+      txt('kmp', Math.round(kmPerc) + ' km percorridos');
+      txt('kmf', 'faltam ' + Math.round(f.km) + ' km');
+      txt('cheg', hhmm(ult.t + f.min*60000));
+    });
+  });
+})();
+</script>
+</body>
+</html>
