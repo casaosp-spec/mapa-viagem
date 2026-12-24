@@ -72,10 +72,10 @@
     var x=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)*Math.sin(dn/2);
     return 2*R*Math.asin(Math.sqrt(x)); }
 
-  var titulo = 'Viagem ao vivo';
-  if (q.o || q.d) titulo = (q.o || 'Saída') + ' → ' + (q.d || 'destino');
+  var titulo = q.n ? 'Viagem de ' + q.n : 'Viagem ao vivo';
+  if (q.o || q.d) titulo = (q.n ? q.n + ': ' : '') + (q.o || 'Saída') + ' → ' + (q.d || 'destino');
   txt('topo', titulo);
-  if (q.w && /^\d{10,15}$/.test(q.w)) { var wa = document.getElementById('wa'); wa.href = 'https://wa.me/' + q.w; wa.hidden = false; }
+  if (q.w && /^\d{10,15}$/.test(q.w)) { var wa = document.getElementById('wa'); wa.href = 'https://wa.me/' + q.w; wa.hidden = false; if (q.n) wa.textContent = 'Falar com ' + q.n + ' no WhatsApp'; }
 
   var mapa = L.map('mapa', {zoomControl:false});
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(mapa);
